@@ -24,3 +24,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+UNLOCK_CODES.local.txt
+UNLOCK_SECRET.local
+.netlify

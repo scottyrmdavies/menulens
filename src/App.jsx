@@ -57,7 +57,23 @@ async function compressedJpegBase64(video) {
   throw new Error('That photo is too large to scan. Move closer and try again.');
 }
 
+const FREE_SCANS_PER_DAY = 3;
+const CHECKOUT_URL = import.meta.env.VITE_CHECKOUT_URL || '';
+const todayKey = () => new Date().toISOString().slice(0, 10);
+const isUnlocked = () => localStorage.getItem('menulens-unlock') === '1';
+const scansUsedToday = () => {
+  try {
+    const d = JSON.parse(localStorage.getItem('menulens-scans') || '{}');
+    return d.day === todayKey() ? d.n || 0 : 0;
+  } catch { return 0; }
+};
+const recordScan = () =>
+  localStorage.setItem('menulens-scans', JSON.stringify({ day: todayKey(), n: scansUsedToday() + 1 }));
+
 function App() {
+  const [showPaywall, setShowPaywall] = useState(false);
+  const [unlockCode, setUnlockCode] = useState('');
+  const [unlockError, setUnlockError] = useState(null);
   const [currentStep, setCurrentStep] = useState(0);
   const [showCamera, setShowCamera] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -134,6 +150,10 @@ function App() {
       return;
     }
 
+    if (!isUnlocked() && scansUsedToday() >= FREE_SCANS_PER_DAY) {
+      setShowPaywall(true);
+      return;
+    }
     setScanError(null);
     setResults(null);
     setAnalyzing(true);
@@ -157,6 +177,7 @@ function App() {
         setScanError(message || 'Menu scan failed. Try another photo.');
         return;
       }
+      recordScan();
       setResults({
         safeItems: Array.isArray(payload?.safeItems) ? payload.safeItems : [],
         riskyItems: Array.isArray(payload?.riskyItems) ? payload.riskyItems : [],
@@ -166,6 +187,27 @@ function App() {
       setScanError('Could not reach the menu scanner. Check your connection and try again.');
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const submitUnlock = async () => {
+    setUnlockError(null);
+    try {
+      const r = await fetch('/api/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: unlockCode.trim() }),
+      });
+      const j = await r.json().catch(() => null);
+      if (r.ok && j?.valid) {
+        localStorage.setItem('menulens-unlock', '1');
+        setShowPaywall(false);
+        setUnlockCode('');
+      } else {
+        setUnlockError('That code was not recognised. Check it and try again.');
+      }
+    } catch {
+      setUnlockError('Could not check the code. Try again.');
     }
   };
 
@@ -331,6 +373,27 @@ function App() {
                 </div>
               )}
             </div>
+
+            {showPaywall && (
+              <div className="mb-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-gray-900">
+                <p className="font-semibold">You've used your {FREE_SCANS_PER_DAY} free scans today</p>
+                <p className="text-sm mt-1">Unlock unlimited menu scans for allergen and diet checks. One payment, no subscription.</p>
+                {CHECKOUT_URL && (
+                  <a href={CHECKOUT_URL} target="_blank" rel="noopener noreferrer"
+                    className="mt-3 block w-full text-center bg-blue-800 text-white py-3 rounded-xl font-semibold hover:bg-blue-900">
+                    Unlock unlimited scans
+                  </a>
+                )}
+                <div className="mt-3 flex gap-2">
+                  <input value={unlockCode} onChange={(e) => setUnlockCode(e.target.value)}
+                    placeholder="Already paid? Enter your code"
+                    className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white text-gray-900" />
+                  <button onClick={submitUnlock} className="rounded-lg bg-gray-800 text-white px-4 text-sm font-semibold">Unlock</button>
+                </div>
+                {unlockError && <p className="mt-2 text-sm text-red-700">{unlockError}</p>}
+                <p className="mt-2 text-xs text-gray-600">Free scans reset tomorrow.</p>
+              </div>
+            )}
 
             {scanError && !analyzing && (
               <p className="mb-3 text-sm text-red-700 bg-red-50 rounded-lg p-3">{scanError}</p>

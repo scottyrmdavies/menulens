@@ -64,3 +64,20 @@ npm run dev
 npm test
 npm run build
 ```
+
+## Paid build on Netlify (unlock-code paywall)
+
+Branch `netlify-paid-rebased` (origin/main plus the paywall and Netlify port). Free users get 3 scans a day (counted in the browser), then must enter an unlock code. `netlify.toml` sets build `npm run build`, publish `dist`, functions `netlify/functions`, and routes `/api/scan`, `/api/unlock`, `/api/health` to them.
+
+Netlify environment variables (server-only, never `VITE_`-prefixed except the checkout link):
+
+| Name | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | Menu scan (required) |
+| `UNLOCK_SECRET` | Signs/validates generated unlock codes (required) |
+| `VITE_CHECKOUT_URL` | Payhip product URL for the "Unlock" button (build-time; redeploy after changing) |
+| `UNLOCK_CODES` | Optional short comma-separated extra codes |
+
+Codes: `node scripts/gen-codes.js 500` writes `UNLOCK_CODES.local.txt` (gitignored) using the secret in `UNLOCK_SECRET.local`. Upload that file to a Payhip digital product under Advanced options, license keys, Settings, "From a list"; each sale is emailed one unused code. Codes are checked offline against the secret, so no Payhip API call is needed.
+
+The free-scan counter lives in the browser, so it can be cleared; the scan API itself is not gated server-side.

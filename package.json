@@ -10,7 +10,7 @@
     "dev": "vite",
     "scan-server": "node --env-file-if-exists=.env server/index.js",
     "build": "vite build",
-    "test": "node --test server/classify.test.js server/scan.test.js",
+    "test": "node --test server/classify.test.js server/scan.test.js server/unlock.test.js server/netlify-functions.test.js",
     "lint": "eslint .",
     "preview": "vite preview"
   },
