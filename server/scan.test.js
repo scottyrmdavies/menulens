@@ -385,3 +385,25 @@ test('the local server reports a missing key, bad JSON, and a huge body', async 
     await close(server);
   }
 });
+
+test('the prompt asks for an English explanation and foreign dishes carry it into the results', async () => {
+  let prompt = '';
+  const result = await scanResponse(scanBody({ preferences: { dietaryRestrictions: [], allergens: ['Shellfish'] } }), {
+    env: { GEMINI_API_KEY: 'test-gemini-key' },
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      prompt = body.contents[0].parts.find((part) => typeof part.text === 'string').text;
+      return geminiResult([
+        { name: 'Pulpo a la gallega', explanation: 'Boiled octopus with olive oil, paprika and salt', allergens: [], tags: [] },
+        { name: 'Gambas al ajillo', explanation: 'Garlic prawns sizzling in olive oil', allergens: ['Shellfish'], tags: [] },
+      ]);
+    },
+  });
+
+  assert.match(prompt, /"explanation":"string"/);
+  assert.match(prompt, /plain-English explanation/);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.safeItems, ['Pulpo a la gallega (Boiled octopus with olive oil, paprika and salt)']);
+  assert.match(result.body.riskyItems[0], /^Gambas al ajillo \(Garlic prawns sizzling in olive oil\)/);
+  assert.match(result.body.riskyItems[0], /contains Shellfish/);
+});

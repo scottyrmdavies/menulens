@@ -71,10 +71,24 @@ function tagText(tag) {
   return tag.basis === 'stated' ? label : `${label} (estimate)`;
 }
 
+// A short plain-English explanation, only when the model gave one (it is
+// asked for one when the printed dish name is not in English).
+function cleanExplanation(value) {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (text.length <= MAX_EXPLANATION_CHARS) return text;
+  const cut = text.slice(0, MAX_EXPLANATION_CHARS - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, '')}…`;
+}
+
+const MAX_EXPLANATION_CHARS = 200;
+
 function formatDish(dish) {
   const tags = (dish.tags ?? []).map(tagText);
-  if (tags.length === 0) return dish.name;
-  return `${dish.name} — ${tags.join(', ')}`;
+  const explanation = dish.explanation ? ` (${dish.explanation})` : '';
+  if (tags.length === 0) return `${dish.name}${explanation}`;
+  return `${dish.name}${explanation} — ${tags.join(', ')}`;
 }
 
 function dietIsStated(dish, id) {
@@ -105,7 +119,10 @@ function normalizeDish(raw) {
       tags.push(normalized);
     }
   }
-  return { name: raw.name.trim(), allergens, tags };
+  const dish = { name: raw.name.trim(), allergens, tags };
+  const explanation = cleanExplanation(raw.explanation);
+  if (explanation) dish.explanation = explanation;
+  return dish;
 }
 
 function classifyDishes(rawDishes, preferences = {}) {

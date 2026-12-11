@@ -116,10 +116,11 @@ function extractionPrompt(menuText) {
     ? `\n\nAn optional OCR pass produced the text below. It can miss words or merge lines. Trust the photograph when they disagree.\n"""\n${menuText}\n"""`
     : '';
   return `The photograph is a restaurant menu. Read the dishes and drinks a guest could order. Return JSON only, with this shape:
-{"dishes":[{"name":"string","allergens":["Peanuts"|"Tree Nuts"|"Milk"|"Eggs"|"Fish"|"Shellfish"|"Wheat"|"Soy"|"Sesame"],"tags":[{"id":"vegetarian"|"vegan"|"gluten-free"|"dairy-free"|"nut-free"|"low-carb"|"keto"|"halal"|"kosher","basis":"stated"|"estimate"}]}]}
+{"dishes":[{"name":"string","explanation":"string","allergens":["Peanuts"|"Tree Nuts"|"Milk"|"Eggs"|"Fish"|"Shellfish"|"Wheat"|"Soy"|"Sesame"],"tags":[{"id":"vegetarian"|"vegan"|"gluten-free"|"dairy-free"|"nut-free"|"low-carb"|"keto"|"halal"|"kosher","basis":"stated"|"estimate"}]}]}
 
 Rules:
-- One object per dish or drink. Use the printed name. Do not invent dishes that are not on the menu.
+- One object per dish or drink. Use the printed name, in the language and script it is printed in. Do not invent dishes that are not on the menu.
+- explanation: if the printed name is not in English, or is a foreign dish name an English speaker may not know, write a short plain-English explanation of what the dish is (main ingredients and how it is cooked), at most about 15 words. Do not repeat the name. If the name is already clear English, use "".
 - Allergens only when the menu names an ingredient or allergen that supports them. Wheat includes gluten grains. Milk includes dairy. Tree Nuts includes named tree nuts.
 - basis "stated" only when the menu itself uses that diet (vegan, vegetarian, gluten-free, GF, dairy-free, nut-free, keto, low-carb, halal, kosher, or the same words). Any diet you infer from ingredients or the dish name must use basis "estimate".
 - Omit a tag when you cannot support it. Omit allergens you cannot support.

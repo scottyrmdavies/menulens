@@ -1,18 +1,24 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Shield, Leaf, Dumbbell, Globe, Camera, CheckCircle, X, MapPin, Clock, Users, Settings, Save } from 'lucide-react';
+import { Shield, Leaf, Dumbbell, Camera, ImagePlus, CheckCircle, X, Settings, Save } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CLIENT_MAX_IMAGE_BASE64_CHARS } from '../shared/limits.js';
 
-function frameToCanvas(video, maxEdge) {
-  const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+function frameToCanvas(source, maxEdge) {
+  const sourceWidth = source.videoWidth ?? source.naturalWidth ?? source.width;
+  const sourceHeight = source.videoHeight ?? source.naturalHeight ?? source.height;
+  if (!sourceWidth || !sourceHeight) return null;
+  const scale = Math.min(1, maxEdge / Math.max(sourceWidth, sourceHeight));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-  canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+  canvas.width = Math.max(1, Math.round(sourceWidth * scale));
+  canvas.height = Math.max(1, Math.round(sourceHeight * scale));
   const context = canvas.getContext('2d');
   if (!context) return null;
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = 'high';
-  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  // JPEG has no transparency, so flatten any transparent PNG onto white.
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
   return canvas;
 }
 
@@ -36,11 +42,11 @@ function blobToBase64(blob) {
 // Vercel Hobby drops request bodies over 4.5 MB before the scan function
 // runs. Shrink the frame until the JPEG fits, starting from a size that
 // still keeps menu type readable.
-async function compressedJpegBase64(video) {
+async function compressedJpegBase64(source, tooLargeMessage = 'That photo is too large to scan. Move closer and try again.') {
   let maxEdge = 2000;
   let quality = 0.85;
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const canvas = frameToCanvas(video, maxEdge);
+    const canvas = frameToCanvas(source, maxEdge);
     if (!canvas) throw new Error('Could not read the photo. Try again.');
     const blob = await canvasToJpeg(canvas, quality);
     if (!blob) throw new Error('Could not read the photo. Try again.');
@@ -54,7 +60,28 @@ async function compressedJpegBase64(video) {
       break;
     }
   }
-  throw new Error('That photo is too large to scan. Move closer and try again.');
+  throw new Error(tooLargeMessage);
+}
+
+// Decode a photo the user picked from their device. createImageBitmap applies
+// the EXIF orientation, so phone photos are not scanned sideways.
+async function decodeImageFile(file) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      return await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      // Fall through to the <img> path.
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 const FREE_SCANS_PER_DAY = 3;
@@ -78,7 +105,6 @@ function App() {
   const [showCamera, setShowCamera] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [results, setResults] = useState(null);
-  const [showTravelModal, setShowTravelModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [userPreferences, setUserPreferences] = useState({
     dietaryRestrictions: [],
@@ -89,6 +115,7 @@ function App() {
   const [cameraError, setCameraError] = useState(null);
   const [scanError, setScanError] = useState(null);
   const videoRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const dietaryOptions = [
     { id: 'vegetarian', label: 'Vegetarian', icon: '🥬' },
@@ -135,21 +162,8 @@ function App() {
     }
   };
 
-  const capturePhoto = async () => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth) {
-      setScanError('Camera is not ready yet. Wait a moment and try again.');
-      return;
-    }
-
-    let imageBase64;
-    try {
-      imageBase64 = await compressedJpegBase64(video);
-    } catch (error) {
-      setScanError(error.message || 'Could not read the photo. Try again.');
-      return;
-    }
-
+  // Shared scan pipeline for a camera frame and for an uploaded photo.
+  const scanImage = async (imageBase64) => {
     if (!isUnlocked() && scansUsedToday() >= FREE_SCANS_PER_DAY) {
       setShowPaywall(true);
       return;
@@ -188,6 +202,48 @@ function App() {
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const capturePhoto = async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) {
+      setScanError('Camera is not ready yet. Wait a moment and try again.');
+      return;
+    }
+
+    let imageBase64;
+    try {
+      imageBase64 = await compressedJpegBase64(video);
+    } catch (error) {
+      setScanError(error.message || 'Could not read the photo. Try again.');
+      return;
+    }
+    await scanImage(imageBase64);
+  };
+
+  const handlePhotoChosen = async (event) => {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file || analyzing) return;
+    if (file.type && !file.type.startsWith('image/')) {
+      setScanError('That file is not a photo. Choose an image of the menu.');
+      return;
+    }
+    setScanError(null);
+    setAnalyzing(true);
+    let imageBase64;
+    try {
+      const image = await decodeImageFile(file);
+      imageBase64 = await compressedJpegBase64(image, 'That photo is too large to scan. Try a smaller or cropped photo of the menu.');
+      if (typeof image.close === 'function') image.close();
+    } catch {
+      setAnalyzing(false);
+      setScanError('Could not read that photo. Try a JPEG or PNG photo of the menu.');
+      return;
+    }
+    setAnalyzing(false);
+    await scanImage(imageBase64);
   };
 
   const submitUnlock = async () => {
@@ -232,10 +288,6 @@ function App() {
       cameraStream.getTracks().forEach(track => track.stop());
       setCameraStream(null);
     }
-  };
-
-  const handleTravelMode = () => {
-    setShowTravelModal(true);
   };
 
   const handleSettings = () => {
@@ -319,13 +371,6 @@ function App() {
                 <Settings className="w-4 h-4" />
                 Settings
               </button>
-              <button
-                onClick={handleTravelMode}
-                className="flex items-center gap-2 bg-orange-700 text-white px-4 py-2 rounded-lg hover:bg-orange-800 transition-colors shadow-md"
-              >
-                <Globe className="w-4 h-4" />
-                Travel
-              </button>
             </div>
           </div>
 
@@ -399,9 +444,9 @@ function App() {
               <p className="mb-3 text-sm text-red-700 bg-red-50 rounded-lg p-3">{scanError}</p>
             )}
 
-            {!results && !analyzing && !cameraError && (
+            {!results && !analyzing && (
               <div className="space-y-3">
-                {!cameraStream ? (
+                {!cameraError && (!cameraStream ? (
                   <button
                     onClick={startCamera}
                     className="w-full bg-blue-800 text-white py-3 rounded-xl font-semibold hover:bg-blue-900 transition-colors shadow-lg"
@@ -415,7 +460,23 @@ function App() {
                   >
                     Capture & Scan Menu
                   </button>
-                )}
+                ))}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full flex items-center justify-center gap-2 bg-white text-blue-800 border-2 border-blue-800 py-3 rounded-xl font-semibold hover:bg-blue-50 transition-colors"
+                >
+                  <ImagePlus className="w-5 h-5" />
+                  Choose a photo
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoChosen}
+                  className="hidden"
+                  aria-label="Choose a menu photo from your device"
+                />
               </div>
             )}
           </div>
@@ -586,70 +647,6 @@ function App() {
           )}
         </AnimatePresence>
 
-        {/* Travel Modal */}
-        <AnimatePresence>
-          {showTravelModal && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50"
-              onClick={() => setShowTravelModal(false)}
-            >
-              <motion.div
-                initial={{ scale: 0.9, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.9, opacity: 0 }}
-                className="bg-white rounded-2xl p-6 max-w-sm w-full mx-4"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="text-center mb-6">
-                  <Globe className="w-12 h-12 text-orange-500 mx-auto mb-4" />
-                  <h3 className="text-xl font-bold text-gray-800 mb-2">Travel Mode</h3>
-                  <p className="text-gray-800">Get personalized dining recommendations for your destination</p>
-                </div>
-
-                <div className="space-y-4 mb-6">
-                  <div className="flex items-center gap-3 p-3 bg-blue-50 rounded-lg">
-                    <MapPin className="w-5 h-5 text-blue-600" />
-                    <div>
-                      <p className="font-medium text-gray-800">Local Cuisine</p>
-                      <p className="text-sm text-gray-700">Authentic recommendations</p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 p-3 bg-green-50 rounded-lg">
-                    <Clock className="w-5 h-5 text-green-600" />
-                    <div>
-                      <p className="font-medium text-gray-800">Opening Hours</p>
-                      <p className="text-sm text-gray-700">Real-time availability</p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 p-3 bg-purple-50 rounded-lg">
-                    <Users className="w-5 h-5 text-purple-600" />
-                    <div>
-                      <p className="font-medium text-gray-800">Group Friendly</p>
-                      <p className="text-sm text-gray-700">Perfect for families</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setShowTravelModal(false)}
-                    className="flex-1 bg-gray-200 text-gray-800 py-3 rounded-xl font-semibold hover:bg-gray-300 transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button className="flex-1 bg-orange-700 text-white py-3 rounded-xl font-semibold hover:bg-orange-800 transition-colors">
-                    Enable Travel Mode
-                  </button>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
     );
   }

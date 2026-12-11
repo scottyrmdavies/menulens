@@ -55,3 +55,27 @@ test('parseModelJson accepts fenced JSON and a bare dish array', () => {
   assert.equal(bare[0].name, 'Tea');
   assert.throws(() => parseModelJson('hello'), /readable JSON/);
 });
+
+test('a plain-English explanation is shown after a foreign dish name', () => {
+  const result = classifyDishes([
+    { name: 'Tortilla de patatas', explanation: '  Spanish omelette of potato, egg and onion ', allergens: ['Eggs'], tags: [] },
+    { name: 'Croquetas de jamón', explanation: 'Breaded ham croquettes, fried', allergens: ['Milk', 'Wheat'], tags: [] },
+  ], { allergens: ['Wheat'] });
+  assert.deepEqual(result.safeItems, ['Tortilla de patatas (Spanish omelette of potato, egg and onion)']);
+  assert.deepEqual(result.riskyItems, ['Croquetas de jamón (Breaded ham croquettes, fried) (contains Wheat)']);
+});
+
+test('an empty or missing explanation leaves the dish line unchanged', () => {
+  const result = classifyDishes([
+    { name: 'Lentil Soup', explanation: '', tags: [{ id: 'vegan', basis: 'stated' }] },
+    { name: 'Garden Plate', explanation: 42 },
+  ], {});
+  assert.deepEqual(result.safeItems, ['Lentil Soup — Vegan', 'Garden Plate']);
+});
+
+test('a very long explanation is shortened', () => {
+  const result = classifyDishes([{ name: 'Menú', explanation: 'word '.repeat(80) }], {});
+  const line = result.safeItems[0];
+  assert.ok(line.length < 220, line);
+  assert.match(line, /…\)$/);
+});

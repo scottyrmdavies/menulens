@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "MenuLens",
   "short_name": "MenuLens",
   "description": "Scan a restaurant menu and see which dishes fit your diet and allergens.",
